@@ -45,7 +45,8 @@ namespace CasualtiesUnknown.SaveManager
                 sub = runId == 0 ? I18n.T("msg.run_id_unknown") : I18n.F("fmt.run_id", runId);
             else if (WorldGeneration.world != null)
                 sub = runId != 0 ? I18n.F("fmt.run_id_in_memory", runId) : I18n.T("msg.progress_in_memory");
-            else if (SaveSystem.loadedRun && File.Exists(SlotSidecar.SidecarPath(SaveStore.GameSavePath)))
+            else if (SaveSystem.loadedRun
+                && (SaveStore.HasActiveSessionSidecar() || File.Exists(SlotSidecar.SidecarPath(SaveStore.ResolveActiveSingleplayerSavePath()))))
                 sub = runId != 0 ? I18n.F("fmt.run_id_after_load", runId) : I18n.T("msg.after_load_not_saved");
             else
                 sub = I18n.T("msg.no_save_yet");

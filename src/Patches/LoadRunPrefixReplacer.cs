@@ -144,7 +144,7 @@ namespace CasualtiesUnknown.SaveManager
         private static string DescribeMethod(MethodBase method)
             => method == null ? "<未找到>" : method.DeclaringType?.FullName + "." + method.Name + "()";
 
-        private static bool LoadRun_Prefix(PreRunScript __instance)
+        private static bool LoadRun_Prefix(PreRunScript __instance, string __0, ref int __1)
         {
             bool spPassthroughReady = TogetherModHooksBridge.HasSingleplayerPassthrough || MpHarmonySilencer.LoadRunGuarded;
             if (ContinueGameLoadPatch.ShouldDeferToVanillaGate(__instance))
@@ -195,8 +195,8 @@ namespace CasualtiesUnknown.SaveManager
                 return true;
             }
 
-            bool hasSave = HasAnySaveFile();
-            ModLog.Flow("LoadRun", "24", "联机未运行 → 单机读档 hasSave=" + hasSave + " passthrough=" + spPassthroughReady);
+            bool hasSave = HasAnySaveFile(__0);
+            ModLog.Flow("LoadRun", "24", "联机未运行 → 单机读档 hasSave=" + hasSave + " file=" + (__0 ?? "<null>") + " passthrough=" + spPassthroughReady);
             if (!hasSave)
             {
                 ModLog.Flow("LoadRun", "23", "未运行且没有可用存档 → 拦截");
@@ -212,19 +212,27 @@ namespace CasualtiesUnknown.SaveManager
                 return true;
             }
 
-            return ContinueLoadedRun(__instance);
+            return ContinueLoadedRun(__instance, __0, __1);
         }
 
-        private static bool ContinueLoadedRun(PreRunScript instance)
+        private static bool ContinueLoadedRun(PreRunScript instance, string fileName, int charLoad)
         {
-            ModLog.Flow("LoadRun", "30", "单机续玩：按当前单机存档加载世界");
+            string target = !string.IsNullOrEmpty(fileName) && System.IO.File.Exists(fileName)
+                ? fileName
+                : SaveStore.ResolveActiveSingleplayerSavePath();
+            ModLog.Flow("LoadRun", "30", "单机续玩：按当前单机存档加载世界 target=" + (target ?? "<none>"));
+            PreRunScript.characterSelected = charLoad;
+            if (!string.IsNullOrEmpty(target))
+            {
+                SaveSystem.runToLoad = target;
+            }
             ContinueGameLoadPatch.SetStartedLoading(instance, true);
             bool ok = MultiplayerBridge.TryLoadMultiplayerContinue(loadsave: true);
             if (!ok)
             {
                 ContinueGameLoadPatch.SetStartedLoading(instance, false);
             }
-            ModLog.Flow("LoadRun", "31", "Together 读档调用 ok=" + ok + " loadedRun=" + SaveSystem.loadedRun);
+            ModLog.Flow("LoadRun", "31", "Together 读档调用 ok=" + ok + " runToLoad=" + (SaveSystem.runToLoad ?? "<null>") + " loadedRun=" + SaveSystem.loadedRun);
             return false;
         }
 
@@ -349,10 +357,11 @@ namespace CasualtiesUnknown.SaveManager
             }
         }
 
-        private static bool HasAnySaveFile()
+        private static bool HasAnySaveFile(string explicitFileName = null)
         {
-            bool has = ContinueGameLoadPatch.HasSingleplayerSave();
-            ModLog.Flow("LoadRun", "25", "hasSave(单机)=" + has + " qolPath=" + (QolBridge.GetCurrentSaveFilePath() ?? MpSaveLocator.VanillaSavePath));
+            bool has = ContinueGameLoadPatch.HasSingleplayerSave(explicitFileName);
+            ModLog.Flow("LoadRun", "25", "hasSave(单机)=" + has + " argFile=" + (explicitFileName ?? "<null>")
+                + " activePath=" + SaveStore.ResolveActiveSingleplayerSavePath());
             return has;
         }
 

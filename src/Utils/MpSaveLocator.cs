@@ -2,13 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Text.RegularExpressions;
 using UnityEngine;
 
 namespace CasualtiesUnknown.SaveManager
 {
-    /// <summary>定位联机存档目录 mp_save，并提供 zip 打包与带回滚保护的暂存还原。</summary>
+    /// <summary>定位联机存档目录 mp_save 与 1.1.0 单机多存档文件，并提供 zip 打包与带回滚保护的暂存还原。</summary>
     internal static class MpSaveLocator
     {
+        private static readonly Regex QolSlotFilePattern = new Regex("^slot_\\d+\\.sv$", RegexOptions.IgnoreCase);
+
         internal const string MpFolderName = "mp_save";
         internal const string MpRulesFile = "mp_rules.json";
 
@@ -16,6 +19,52 @@ namespace CasualtiesUnknown.SaveManager
         internal static string MpSaveStagingDir => Path.Combine(Application.persistentDataPath, MpFolderName + ".restore");
         internal static string MpRulesPath => Path.Combine(MpSaveDir, MpRulesFile);
         internal static string VanillaSavePath => Path.Combine(Application.persistentDataPath, "save.sv");
+
+        /// <summary>判定路径是否属于 QoL 1.1.8 托管槽位（autosave.sv 或 slot_N.sv），用于在原版存档列表中排除干扰。</summary>
+        internal static bool IsQolManagedSingleplayerFile(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string name = Path.GetFileName(path);
+            return string.Equals(name, "autosave.sv", StringComparison.OrdinalIgnoreCase)
+                || QolSlotFilePattern.IsMatch(name);
+        }
+
+        /// <summary>判定路径文件名是否为游戏 1.1.0 原生随机生成的 &lt;Guid&gt;.sv。</summary>
+        internal static bool IsGuidSingleplayerSaveFile(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            if (!path.EndsWith(".sv", StringComparison.OrdinalIgnoreCase)) return false;
+            return Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "D", out _);
+        }
+
+        /// <summary>扫描 persistentDataPath 下最新的原版可见单机存档（含 1.1.0 Guid.sv 与兼容 save.sv，排除 QoL 槽位与自动存档）。</summary>
+        internal static string FindNewestVanillaSingleplayerSave()
+        {
+            try
+            {
+                string root = Application.persistentDataPath;
+                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return null;
+                string best = null;
+                DateTime bestTime = DateTime.MinValue;
+                string[] files = Directory.GetFiles(root, "*.sv");
+                for (int i = 0; i < files.Length; i++)
+                {
+                    string file = files[i];
+                    if (IsQolManagedSingleplayerFile(file)) continue;
+                    DateTime writeUtc = File.GetLastWriteTimeUtc(file);
+                    if (best == null || writeUtc >= bestTime)
+                    {
+                        best = file;
+                        bestTime = writeUtc;
+                    }
+                }
+                return best;
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
         internal static bool HasMpSave() => File.Exists(MpRulesPath);
 
@@ -76,7 +125,7 @@ namespace CasualtiesUnknown.SaveManager
             }
         }
 
-        /// <summary>读取 mp_save 下可用的 save.sv：优先本机持久 ID 子目录，缺失时兜底取首个玩家子目录，仅用于读取全队共享参数。</summary>
+        /// <summary>读取 mp_save 下可用的存档：优先本机持久 ID 子目录，缺失时兜底取首个玩家子目录，兼容 1.1.0 随机 Guid.sv。</summary>
         internal static string ResolveLocalPlayerSavePath()
         {
             try
@@ -87,18 +136,18 @@ namespace CasualtiesUnknown.SaveManager
                 {
                     foreach (var dir in Directory.GetDirectories(MpSaveDir))
                     {
-                        string p = Path.Combine(dir, "save.sv");
-                        if (File.Exists(p)) return p;
+                        string p = FindPreferredSvInDirectory(dir);
+                        if (!string.IsNullOrEmpty(p)) return p;
                     }
                 }
-                string root = Path.Combine(MpSaveDir, "save.sv");
-                if (File.Exists(root)) return root;
+                string root = FindPreferredSvInDirectory(MpSaveDir);
+                if (!string.IsNullOrEmpty(root)) return root;
             }
             catch { }
             return null;
         }
 
-        /// <summary>仅按本机玩家的持久 ID 定位专属 save.sv，不做跨玩家子目录兜底。</summary>
+        /// <summary>仅按本机玩家的持久 ID 定位专属存档（优先 save.sv，缺失时回退目录内最新 .sv），不做跨玩家子目录兜底。</summary>
         internal static string ResolveOwnSavePath()
         {
             try
@@ -106,13 +155,32 @@ namespace CasualtiesUnknown.SaveManager
                 if (MultiplayerBridge.IsDedicatedServer()) return null;
                 string id = MultiplayerBridge.GetLocalPersistentId();
                 if (string.IsNullOrEmpty(id)) return null;
-                string p = Path.Combine(MpSaveDir, id, "save.sv");
-                return File.Exists(p) ? p : null;
+                return FindPreferredSvInDirectory(Path.Combine(MpSaveDir, id));
             }
             catch
             {
                 return null;
             }
+        }
+
+        private static string FindPreferredSvInDirectory(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+            string legacy = Path.Combine(dir, "save.sv");
+            if (File.Exists(legacy)) return legacy;
+            string best = null;
+            DateTime bestTime = DateTime.MinValue;
+            string[] files = Directory.GetFiles(dir, "*.sv");
+            for (int i = 0; i < files.Length; i++)
+            {
+                DateTime t = File.GetLastWriteTimeUtc(files[i]);
+                if (best == null || t >= bestTime)
+                {
+                    best = files[i];
+                    bestTime = t;
+                }
+            }
+            return best;
         }
 
         /// <summary>列出 mp_save 下的全部玩家持久 ID 子目录名。</summary>

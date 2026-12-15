@@ -306,19 +306,33 @@ namespace CasualtiesUnknown.SaveManager
                     return;
                 }
 
-                bool saved = mpRunning
-                    ? MultiplayerBridge.TrySaveMpGame()
-                    : GameSaveBridge.TrySaveGame();
-                if (!saved)
+                string ephemeralSpPath = null;
+                try
                 {
-                    SetMessage(I18n.T("msg.save_exit_unavailable"));
-                    return;
-                }
+                    bool saved = mpRunning
+                        ? MultiplayerBridge.TrySaveMpGame()
+                        : GameSaveBridge.TrySaveGame(ephemeralSnapshot: true, out ephemeralSpPath);
+                    if (!saved)
+                    {
+                        SetMessage(I18n.T("msg.save_exit_unavailable"));
+                        return;
+                    }
 
-                string path = _store.SaveManual(nickname);
-                _window?.InvalidateSlotCache();
-                ModLog.Flow("UI", "11", "手动保存完成 " + path + " nickname='" + (nickname ?? "") + "'");
-                SetMessage(I18n.F("fmt.saved_to", Path.GetFileName(path), SaveStore.CurrentSaveDisplayPath));
+                    string path = _store.SaveManual(nickname, ephemeralSpPath, isEphemeral: !mpRunning);
+                    _window?.InvalidateSlotCache();
+                    ModLog.Flow("UI", "11", "手动保存完成 " + path + " nickname='" + (nickname ?? "") + "'");
+                    string sourceDisplay = !mpRunning && !string.IsNullOrEmpty(ephemeralSpPath)
+                        ? Path.GetFileName(ephemeralSpPath)
+                        : SaveStore.CurrentSaveDisplayPath;
+                    SetMessage(I18n.F("fmt.saved_to", Path.GetFileName(path), sourceDisplay));
+                }
+                finally
+                {
+                    if (!mpRunning && !string.IsNullOrEmpty(ephemeralSpPath))
+                    {
+                        GameSaveBridge.DeleteEphemeralSnapshot(ephemeralSpPath);
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -349,16 +363,27 @@ namespace CasualtiesUnknown.SaveManager
                     return;
                 }
 
-                // 先触发游戏落盘当前内存物品与身体状态，成功后再打包槽位。
-                bool saved = mpRunning
-                    ? MultiplayerBridge.TrySaveMpGame()
-                    : GameSaveBridge.TrySaveGame();
-                if (!saved) return;
+                // 先触发游戏落盘当前内存物品与身体状态，成功后再打包槽位；单机使用临时 Guid.sv 快照，复制完毕立即清理避免塞满原版列表。
+                string ephemeralSpPath = null;
+                try
+                {
+                    bool saved = mpRunning
+                        ? MultiplayerBridge.TrySaveMpGame()
+                        : GameSaveBridge.TrySaveGame(ephemeralSnapshot: true, out ephemeralSpPath);
+                    if (!saved) return;
 
-                string path = _store.AutoBackup(_cfg.AutoBackupKeep.Value);
-                _window?.InvalidateSlotCache();
-                ModLog.Flow("UI", "12", "自动备份完成 " + path + " keep=" + _cfg.AutoBackupKeep.Value);
-                ModLog.Info(I18n.F("fmt.auto_backup_done", Path.GetFileName(path)));
+                    string path = _store.AutoBackup(_cfg.AutoBackupKeep.Value, ephemeralSpPath, isEphemeral: !mpRunning);
+                    _window?.InvalidateSlotCache();
+                    ModLog.Flow("UI", "12", "自动备份完成 " + path + " keep=" + _cfg.AutoBackupKeep.Value);
+                    ModLog.Info(I18n.F("fmt.auto_backup_done", Path.GetFileName(path)));
+                }
+                finally
+                {
+                    if (!mpRunning && !string.IsNullOrEmpty(ephemeralSpPath))
+                    {
+                        GameSaveBridge.DeleteEphemeralSnapshot(ephemeralSpPath);
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -432,9 +457,13 @@ namespace CasualtiesUnknown.SaveManager
                     {
                         WorldGeneration.world.SaveAndExit();
                         exitTriggered = true;
-                        if (!_panelSaveExitBuiltSlot && SaveStore.CurrentSaveExists())
+                        if (!_panelSaveExitBuiltSlot)
                         {
-                            _store.SaveManual(I18n.T("lbl.save_exit_alias"));
+                            string exitPath = SaveStore.PeekPendingSaveExitWrittenPath();
+                            if (!string.IsNullOrEmpty(exitPath) || SaveStore.CurrentSaveExists())
+                            {
+                                _store.SaveManual(I18n.T("lbl.save_exit_alias"), exitPath);
+                            }
                         }
                     }
                     finally
@@ -447,14 +476,14 @@ namespace CasualtiesUnknown.SaveManager
                     return;
                 }
 
-                if (!GameSaveBridge.TrySaveGame())
+                if (!GameSaveBridge.TrySaveGame(ephemeralSnapshot: false, out string writtenPath))
                 {
                     NotifySaveExitFailure(I18n.T("msg.save_exit_unavailable"));
                     return;
                 }
 
-                ModLog.Flow("UI", "21", "保存并退出：SaveSystem.SaveGame 完成");
-                _store.SaveManual(I18n.T("lbl.save_exit_alias"));
+                ModLog.Flow("UI", "21", "保存并退出：SaveSystem.SaveGame 完成 path=" + writtenPath);
+                _store.SaveManual(I18n.T("lbl.save_exit_alias"), writtenPath);
                 ModLog.Flow("UI", "22", "保存并退出：槽位已写入，回主菜单");
                 _window.ClosePanel();
                 RestorePauseAndTimeScaleBeforeMainMenu();
@@ -582,12 +611,13 @@ namespace CasualtiesUnknown.SaveManager
                     ModLog.Flow("UI", "31", "游戏保存并退出：客户端不建槽位");
                     return;
                 }
-                if (!SaveStore.CurrentSaveExists())
+                string exitSpPath = SaveStore.PeekPendingSaveExitWrittenPath();
+                if (string.IsNullOrEmpty(exitSpPath) && !SaveStore.CurrentSaveExists())
                 {
-                    ModLog.Flow("UI", "31", "游戏保存并退出：没有 save.sv，跳过");
+                    ModLog.Flow("UI", "31", "游戏保存并退出：未找到本次写出的存档文件，跳过");
                     return;
                 }
-                string path = _store.SaveManual(I18n.T("lbl.save_exit_alias"));
+                string path = _store.SaveManual(I18n.T("lbl.save_exit_alias"), exitSpPath);
                 ModLog.Flow("UI", "32", "游戏保存并退出：已补建槽位 " + path);
                 if (_inPanelSaveExit)
                 {
@@ -606,6 +636,11 @@ namespace CasualtiesUnknown.SaveManager
             {
                 _inGameSaveExitHook = false;
                 _store.ClearBeforeSaveAndExit();
+                // WorldGeneration.SaveAndExit 已先执行 ToMainMenu()，补建槽位后再次清空单机会话态，防止已退出局残留到主菜单。
+                if (!MultiplayerBridge.IsMultiplayerRunning())
+                {
+                    SaveStore.ClearSingleplayerSessionState();
+                }
             }
         }
 

@@ -26,6 +26,7 @@ namespace CasualtiesUnknown.SaveManager
             try { Directory.CreateDirectory(_slotsRoot); }
             catch (Exception ex) { ModLog.Warning($"创建 slots 根目录失败：{ex.Message}"); }
             EnsureStartupMigrations(_slotsRoot);
+            CleanupOrphanGuidSidecars();
         }
 
         internal string SlotsRoot => _slotsRoot;
@@ -34,13 +35,6 @@ namespace CasualtiesUnknown.SaveManager
 
         internal static bool IsNoDateFolder(string folder)
             => string.IsNullOrEmpty(folder) || folder == NoDateSentinel || folder == "(无日期)";
-
-        /// <summary>解析当前单机生效存档路径：优先采用 QoL 选中的已落盘存档，否则回退原版 save.sv。</summary>
-        internal static string ResolveActiveSingleplayerSavePath()
-        {
-            string qolPath = QolBridge.GetCurrentSaveFilePath();
-            return !string.IsNullOrEmpty(qolPath) && File.Exists(qolPath) ? qolPath : GameSavePath;
-        }
 
         internal static string CurrentSaveDisplayPath
             => MpSaveLocator.IsMultiplayerSaveActive() ? MpSaveLocator.MpSaveDir : ResolveActiveSingleplayerSavePath();
@@ -83,7 +77,12 @@ namespace CasualtiesUnknown.SaveManager
                         && File.GetLastWriteTimeUtc(rulesPath).Ticks == _lastActiveMpRulesTicks;
                 }
 
-                if (slot.Sidecar.IsMultiplayer || string.IsNullOrEmpty(currentSpSaveHash)) return false;
+                if (slot.Sidecar.IsMultiplayer) return false;
+                if (!string.IsNullOrEmpty(_lastActiveSpSlotPath) && WorldGeneration.world != null)
+                {
+                    if (PathsEqual(slot.FullSlotPath, _lastActiveSpSlotPath)) return true;
+                }
+                if (string.IsNullOrEmpty(currentSpSaveHash)) return false;
                 string activeSp = ResolveActiveSingleplayerSavePath();
                 if (string.IsNullOrEmpty(activeSp) || !File.Exists(activeSp)) return false;
                 var activeFile = new FileInfo(activeSp);
@@ -113,41 +112,63 @@ namespace CasualtiesUnknown.SaveManager
         {
             _pendingSaveExitAtBoundary = IsPlayerAtLayerBoundary();
             _pendingSaveExitCtx = SnapshotGameContext();
+            _pendingSaveExitWrittenPath = null;
         }
 
         internal void ClearBeforeSaveAndExit()
         {
             _pendingSaveExitCtx = null;
             _pendingSaveExitAtBoundary = false;
+            _pendingSaveExitWrittenPath = null;
         }
 
-        /// <summary>手动保存已落盘的游戏存档到新槽位并写入伴生元数据。</summary>
-        internal string SaveManual(string nickname)
+        /// <summary>手动保存已落盘的游戏存档到新槽位并写入伴生元数据；isEphemeral=true 时跳过源路径 sidecar 写入。</summary>
+        internal string SaveManual(string nickname, string spSourceOverride = null, bool isEphemeral = false)
         {
-            ModLog.Flow("SaveSlot", "01", "手动保存 nickname='" + (nickname ?? "") + "' mode=" + (ShouldUseMpSave() ? "mp" : "single"));
-            string path = SaveSnapshotSlot(nickname ?? "", isAuto: false);
+            ModLog.Flow("SaveSlot", "01", "手动保存 nickname='" + (nickname ?? "") + "' mode=" + (ShouldUseMpSave() ? "mp" : "single") + " ephemeral=" + isEphemeral);
+            string path = SaveSnapshotSlot(nickname ?? "", isAuto: false, spSourceOverride, isEphemeral);
             ModLog.Flow("SaveSlot", "02", "手动保存完成 → " + path);
             return path;
         }
 
         /// <summary>定时自动备份已落盘存档，并按 keep 上限淘汰同局最旧的非置顶自动槽。</summary>
-        internal string AutoBackup(int keep)
+        internal string AutoBackup(int keep, string spSourceOverride = null, bool isEphemeral = false)
         {
-            ModLog.Flow("SaveSlot", "11", "自动备份 keep=" + keep + " mode=" + (ShouldUseMpSave() ? "mp" : "single"));
-            string path = SaveSnapshotSlot("", isAuto: true);
+            ModLog.Flow("SaveSlot", "11", "自动备份 keep=" + keep + " mode=" + (ShouldUseMpSave() ? "mp" : "single") + " ephemeral=" + isEphemeral);
+            string path = SaveSnapshotSlot("", isAuto: true, spSourceOverride, isEphemeral);
             PruneAutoBackups(keep);
             ModLog.Flow("SaveSlot", "12", "自动备份完成 → " + path);
             return path;
         }
 
-        private string SaveSnapshotSlot(string nickname, bool isAuto)
+        private string SaveSnapshotSlot(string nickname, bool isAuto, string spSourceOverride = null, bool isEphemeral = false)
         {
-            var ctx = SnapshotGameContextFromSavedGame(out string spPath, out string spJson);
-            PersistCurrentSaveForContinue(ref ctx, spPath, spJson);
-            string path = WriteSlotFile(ref ctx, prefix: null);
+            var ctx = SnapshotGameContextFromSavedGame(out string spPath, out string spJson, spSourceOverride);
+            bool mp = ShouldUseMpSave();
+            bool atBoundary = _pendingSaveExitAtBoundary || IsPlayerAtLayerBoundary();
+            if (!isEphemeral)
+            {
+                PersistCurrentSaveForContinue(ref ctx, spPath, spJson, spSourceOverride);
+            }
+            else if (!mp && atBoundary)
+            {
+                ClearPlayerPos(ref ctx);
+            }
+
+            string path = WriteSlotFile(ref ctx, prefix: null, spSourceOverride: spSourceOverride);
+            if (isEphemeral && !mp && !QolBridge.IsQolPresent() && !atBoundary)
+            {
+                // 无 QoL 时原版 SaveGame 会把层深 +1；临时快照不改源文件，直接修正已复制出的槽位文件层深。
+                if (!string.IsNullOrEmpty(spJson))
+                    NormalizeSaveBiomeFromJson(path, spJson, ctx.Biome);
+                else
+                    NormalizeSaveBiome(path, ctx.Biome);
+            }
+
             var sidecar = BuildSidecar(ctx, nickname, isAuto);
             sidecar.Save(path);
             if (sidecar.IsMultiplayer) RecordActiveMpSlot(path);
+            else RecordActiveSingleplayerSlot(path, sidecar);
             return path;
         }
 
@@ -225,15 +246,20 @@ namespace CasualtiesUnknown.SaveManager
         }
 #endif
 
-        /// <summary>还原指定槽位到当前游戏存档，覆盖前按需备份活动存档及异名原版 save.sv，并激活对应的世界引擎。</summary>
+        /// <summary>还原指定槽位到游戏存档或立即回档暂存路径，并激活对应的世界引擎。</summary>
         internal void RestoreSlotToSave(string slotFullPath, bool backupBefore)
+            => RestoreSlotToSave(slotFullPath, backupBefore, stageOnlyForImmediateLoad: false, out _);
+
+        /// <summary>还原指定槽位；stageOnlyForImmediateLoad=true 时写入 CuSaveManager/pending_load.sv 避免污染原版 1.1.0 存档列表。</summary>
+        internal void RestoreSlotToSave(string slotFullPath, bool backupBefore, bool stageOnlyForImmediateLoad, out string stagedSavePath)
         {
+            stagedSavePath = null;
             if (!File.Exists(slotFullPath)) throw new FileNotFoundException("槽位文件不存在", slotFullPath);
             ModLog.Debug(DescribeSavePathDecision());
             var sidecar = SlotSidecar.LoadOrEmpty(slotFullPath);
             bool mpRunning = MultiplayerBridge.IsMultiplayerRunning();
             ModLog.Flow("SwitchSlot", "01", "slot=" + slotFullPath + " backupBefore=" + backupBefore
-                + " mpRunning=" + mpRunning + " sidecar=" + sidecar.Describe());
+                + " stageOnly=" + stageOnlyForImmediateLoad + " mpRunning=" + mpRunning + " sidecar=" + sidecar.Describe());
 
             try
             {
@@ -253,42 +279,7 @@ namespace CasualtiesUnknown.SaveManager
                     throw new InvalidOperationException(I18n.T("mp.slot_is_singleplayer"));
                 }
 
-                string activeSp = ResolveActiveSingleplayerSavePath();
-                string game = GameSavePath;
-                if (backupBefore)
-                {
-                    bool backedUp = false;
-                    if (File.Exists(activeSp))
-                    {
-                        var ctx = SnapshotGameContext();
-                        string bakPath = WriteSlotFile(ref ctx, BeforeLoadPrefix, activeSp);
-                        BuildSidecar(ctx, I18n.T("lbl.before_load_alias"), isAuto: false).Save(bakPath);
-                        backedUp = true;
-                    }
-                    if ((!PathsEqual(activeSp, game) || !backedUp) && File.Exists(game))
-                    {
-                        BackupStandaloneSingleplayerFile(game);
-                        backedUp = true;
-                    }
-                    if (backedUp) PruneBeforeLoadBackups();
-                }
-
-                CopyFileAtomic(slotFullPath, game);
-                QolBridge.ResetCurrentSaveFileToVanilla();
-                if (!IsEmptySidecar(sidecar) && !QolBridge.IsQolPresent() && sidecar.HasPlayerPos)
-                {
-                    NormalizeSaveBiome(game, sidecar.Biome);
-                }
-                InvalidateRunIdCache();
-#if DEBUG
-                TryParseSvHeader(game, out ParsedSvHeader restoredHeader);
-                ModLog.Flow("SwitchSlot", "04", "save.sv 已写入 cId=" + restoredHeader.RunId
-                    + " character=" + (restoredHeader.Character?.ToString(CultureInfo.InvariantCulture) ?? "?"));
-#endif
-
-                PrepareWorldForSlot(sidecar, game);
-                PersistCurrentSaveSidecar(sidecar);
-                ModLog.Flow("SwitchSlot", "05", "世界准备完成 sidecar=" + sidecar.Describe());
+                RestoreSingleplayerSlot(slotFullPath, sidecar, backupBefore, stageOnlyForImmediateLoad, out stagedSavePath);
             }
             catch
             {
@@ -485,29 +476,9 @@ namespace CasualtiesUnknown.SaveManager
             return fnv != 0 ? "存档文件 FNV（seed=" + fnv + "）" : "无（sidecar 未记录种子且存档文件不可读）";
         }
 
-        /// <summary>主菜单 Continue 前读取或补全当前单机存档（含 QoL 自定义存档名）伴生元数据并准备世界引擎。</summary>
+        /// <summary>主菜单 Continue 前读取或补全当前单机存档伴生元数据并准备世界引擎。</summary>
         internal void PrepareCurrentSaveForContinue()
-        {
-            if (ShouldUseMpSave()) return;
-            string activeSave = ResolveActiveSingleplayerSavePath();
-            if (!File.Exists(activeSave)) return;
-
-            var sidecar = SlotSidecar.LoadOrEmpty(activeSave);
-            if (IsEmptySidecar(sidecar)) sidecar = BuildFallbackCurrentSaveSidecar(activeSave);
-            else FillMissingContinueFields(sidecar, activeSave);
-
-            if (string.IsNullOrEmpty(sidecar.WorldEngine)) sidecar.WorldEngine = ResolveCurrentPreferredEngineName();
-            sidecar.PosMode = WorldEngineArbiter.PositionMode;
-            sidecar.FixedX = WorldEngineArbiter.FixedX;
-            sidecar.FixedY = WorldEngineArbiter.FixedY;
-
-            InvalidateRunIdCache();
-            PrepareWorldForSlot(sidecar, activeSave);
-            sidecar.Save(activeSave);
-            ModLog.Flow("Sidecar", "01", "写回 " + activeSave + ".json " + sidecar.Describe());
-            if (!PathsEqual(activeSave, GameSavePath)) PersistCurrentSaveSidecar(sidecar);
-            ModLog.Flow("ContinuePrep", "04", "完成 path='" + activeSave + "' engine='" + sidecar.WorldEngine + "' seed=" + sidecar.QolSeed);
-        }
+            => PrepareSaveForContinue(null);
 
         private static Vector3? ResolveSpawnPosition(SlotSidecar sidecar)
         {
@@ -520,21 +491,30 @@ namespace CasualtiesUnknown.SaveManager
         internal void PersistCurrentSaveForContinue()
         {
             var ctx = SnapshotGameContext();
-            PersistCurrentSaveForContinue(ref ctx, null, null);
+            PersistCurrentSaveForContinue(ref ctx, null, null, null);
         }
 
-        private void PersistCurrentSaveForContinue(ref GameContext ctx, string preReadSpPath, string preUnzippedJson)
+        private void PersistCurrentSaveForContinue(ref GameContext ctx, string preReadSpPath, string preUnzippedJson, string targetSaveOverride = null)
         {
             if (ShouldUseMpSave())
             {
                 PersistMpLocalPlayerSeed(ref ctx);
                 return;
             }
-            string activeSave = ResolveActiveSingleplayerSavePath();
-            if (!File.Exists(activeSave)) return;
+            string activeSave = !string.IsNullOrEmpty(targetSaveOverride) ? targetSaveOverride : ResolveActiveSingleplayerSavePath();
+            if (string.IsNullOrEmpty(activeSave) || !File.Exists(activeSave)) return;
 
             bool atBoundary = _pendingSaveExitAtBoundary || IsPlayerAtLayerBoundary();
-            if (atBoundary) ClearPlayerPos(ref ctx);
+            if (atBoundary)
+            {
+                ClearPlayerPos(ref ctx);
+                // 层底保存退出时原版 .sv 已将 biome 推进到下一层，sidecar 同步对齐 .sv 顶层 biome 以保持主菜单角标一致。
+                if (TryParseSvHeader(activeSave, out ParsedSvHeader boundaryHeader)
+                    && boundaryHeader.RawBiome >= 0 && boundaryHeader.RawBiome <= 64)
+                {
+                    ctx.Biome = boundaryHeader.RawBiome;
+                }
+            }
             if (!QolBridge.IsQolPresent() && !atBoundary)
             {
                 if (!string.IsNullOrEmpty(preUnzippedJson) && PathsEqual(activeSave, preReadSpPath))
@@ -544,17 +524,9 @@ namespace CasualtiesUnknown.SaveManager
             }
 
             var sidecar = BuildSidecar(ctx, "", isAuto: false);
+            _activeSessionSidecar = sidecar;
             sidecar.Save(activeSave);
             ModLog.Flow("Sidecar", "01", "写回 " + activeSave + ".json " + sidecar.Describe());
-            if (!PathsEqual(activeSave, GameSavePath) && File.Exists(GameSavePath))
-            {
-                PersistCurrentSaveSidecar(sidecar);
-            }
-            string qolTarget = QolBridge.GetCurrentSaveFilePath();
-            if (!string.IsNullOrEmpty(qolTarget) && !PathsEqual(qolTarget, activeSave))
-            {
-                sidecar.Save(qolTarget);
-            }
         }
 
         private static void PersistMpLocalPlayerSeed(ref GameContext ctx)

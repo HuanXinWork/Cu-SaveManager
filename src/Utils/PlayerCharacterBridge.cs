@@ -10,12 +10,16 @@ namespace CasualtiesUnknown.SaveManager
     {
         private static readonly FieldInfo SavedCharacterField = AccessTools.Field(typeof(PreRunScript), "savedCharacter");
 
-        /// <summary>解析当前待恢复的角色存档路径：联机取本机专属 mp_save，单机优先取 QoL 当前存档路径。</summary>
+        /// <summary>解析当前待恢复的角色存档路径：联机取本机专属 mp_save，单机优先取 SaveSystem.runToLoad，回退当前活动单机存档。</summary>
         internal static string ResolveCurrentSavePath()
         {
             if (!MultiplayerBridge.IsMultiplayerRunning())
             {
-                return QolBridge.GetCurrentSaveFilePath();
+                if (!string.IsNullOrEmpty(SaveSystem.runToLoad) && File.Exists(SaveSystem.runToLoad))
+                {
+                    return SaveSystem.runToLoad;
+                }
+                return SaveStore.ResolveActiveSingleplayerSavePath();
             }
 
             return MpSaveLocator.ResolveOwnSavePath();

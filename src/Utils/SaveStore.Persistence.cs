@@ -401,7 +401,15 @@ namespace CasualtiesUnknown.SaveManager
             }
             else
             {
-                string currentSp = QolBridge.GetCurrentSaveFilePath();
+                if (WorldGeneration.world != null
+                    && _activeSessionSidecar != null
+                    && _activeSessionSidecar.RunId != 0)
+                {
+                    LogResolvedRunId(_activeSessionSidecar.RunId, "activeSessionSidecar");
+                    return _activeSessionSidecar.RunId;
+                }
+
+                string currentSp = ResolveActiveSingleplayerSavePath();
                 int v = TryRunIdFromCandidate(currentSp, root);
                 if (v != 0) return v;
 
@@ -418,7 +426,7 @@ namespace CasualtiesUnknown.SaveManager
                         sc = SlotSidecar.LoadOrEmpty(GameSavePath).RunId;
                     if (sc != 0)
                     {
-                        LogResolvedRunId(sc, "save.sv.json");
+                        LogResolvedRunId(sc, Path.GetFileName(currentSp) + ".json");
                         return sc;
                     }
                 }
@@ -526,14 +534,14 @@ namespace CasualtiesUnknown.SaveManager
             return ctx;
         }
 
-        private GameContext SnapshotGameContextFromSavedGame(out string preReadSpPath, out string preUnzippedSpJson)
+        private GameContext SnapshotGameContextFromSavedGame(out string preReadSpPath, out string preUnzippedSpJson, string spSourceOverride = null)
         {
             preReadSpPath = null;
             preUnzippedSpJson = null;
 
             var ctx = SnapshotGameContext();
             bool mp = ShouldUseMpSave();
-            string spPath = mp ? null : ResolveActiveSingleplayerSavePath();
+            string spPath = mp ? null : (!string.IsNullOrEmpty(spSourceOverride) ? spSourceOverride : ResolveActiveSingleplayerSavePath());
             string ownSv = mp ? MpSaveLocator.ResolveOwnSavePath() : spPath;
             string sharedSv = mp ? (ownSv ?? MpSaveLocator.ResolveLocalPlayerSavePath()) : spPath;
 

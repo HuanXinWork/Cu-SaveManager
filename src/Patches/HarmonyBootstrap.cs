@@ -37,6 +37,7 @@ namespace CasualtiesUnknown.SaveManager
             }
 
             ApplyLayerModifiersRestorePatch.BindHarmony(harmony);
+            SaveGamePersistPositionPatch.TryInstallQolDoSaveGuard(harmony);
             TryPatchCoreDeferred(harmony);
         }
 
@@ -45,6 +46,7 @@ namespace CasualtiesUnknown.SaveManager
         {
             Harmony harmony = Instance;
             TryPatchCoreDeferred(harmony);
+            SaveGamePersistPositionPatch.TryInstallQolDoSaveGuard(harmony);
             MainMenuContinueSyncPatch.TryInstallQolPatch(harmony);
             MpWorldSeedInjector.TryPatch();
             MpSeedBroadcast.TryPatch();
@@ -81,6 +83,7 @@ namespace CasualtiesUnknown.SaveManager
             QolSpawnSuppressor.ResetPatchState();
             QolTrapClearGuard.ResetPatchState();
             MainMenuContinueSyncPatch.ResetPatchState();
+            SaveGamePersistPositionPatch.ResetQolDoSaveGuard();
         }
     }
 }

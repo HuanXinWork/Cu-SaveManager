@@ -118,7 +118,7 @@ namespace CasualtiesUnknown.SaveManager
                     return -1;
                 }
 
-                string spPath = SaveStore.GameSavePath;
+                string spPath = SaveStore.ResolveActiveSingleplayerSavePath();
                 if (string.IsNullOrEmpty(spPath) || !File.Exists(spPath)) return -1;
 
                 SlotSidecar spSc = SlotSidecar.LoadOrEmpty(spPath);

@@ -2,6 +2,14 @@
 
 > English changelog: see [changes.en.md](changes.en.md)
 
+## 1.4.0
+
+全面适配游戏 `1.1.0` 原生多存档机制与 `QoL Unknown 1.1.8`：更新编译引用至 `1.1.0`，改用文件差集与时间戳校验捕获每次 `SaveSystem.SaveGame()` 写出的随机 `<Guid>.sv`。局内手动建槽与定时自动备份改为临时快照并在复制完成后立即删除临时文件（含异常分支兜底清理），避免把原版 Saved Runs 列表塞满；「存档并退出」与原生层底 `WorldGeneration.SaveAndExit()` 保留对应 `<Guid>.sv` 及其 `.sv.json` 元数据，同时软挂钩 `QoL` 槽位保存并自动清理孤立的 `<Guid>.sv.json`。
+
+修复 `1.1.0` 下单机回档失效与主菜单读档错位问题：局内与死亡自动回档改为暂存至 `CuSaveManager/pending_load.sv` 并写入 `SaveSystem.runToLoad`（由原版 `TryLoadGame()` 加载后自动删除，不污染根目录存档列表）；`ContinueGameLoadPatch` 与 `LoadRunPrefixReplacer` 适配新版 `PreRunScript.LoadRun(string fileName, int charLoad)`，按实际点击的存档文件恢复世界种子、词条、坐标与角色，并同步写回 `charLoad`；主菜单「读取此存档位」改为仅写盘 `save.sv` 并在实际点击 `LoadRun` 时再武装世界上下文，同时在 `StartRun` 与关闭 QoL 介入时清理 `PendingLoadPosition`，杜绝换点新局或其他槽位时残留传送或串种子。
+
+修复主菜单与 `QoL 1.1.8` 弹窗被 `SaveSystem.HasSave()` 置灰或覆写的问题：主菜单恢复槽位后保持原版继续按钮可用，清空并重建 `PreRunScript.saveContent` 列表同时复位 `blankText`，再反射调用 `QoL` 自身的 `MainMenuSavePanel.RefreshContinueButton()`；`QolProvider` 补齐 `LastWrittenSavePath` 与 `SeedFormatVersion = 2` 适配，并统一单机活动存档与 `mp_save` 的 `<Guid>.sv` 兜底解析。
+
 ## 1.3.7
 
 新增单机局内暂停菜单退出按钮替换（默认开启）：将左下角原版放弃按钮替换为门形「存档并退出」按钮，单点保存当前进度并返回主菜单；教程关、调试关与联机模式（房主与客户端）自动保持原版行为，不干扰 Together。设置页「暂停表盘按钮」区段新增「只退出到主菜单，不保存进度」子选项（默认关闭），开启后门按钮呈警示红并需点击两次确认以防误触，移开鼠标或按 ESC 关闭暂停菜单会自动取消；同时加入退出防重入保护，避免连点重复触发。

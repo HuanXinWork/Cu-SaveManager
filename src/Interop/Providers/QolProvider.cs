@@ -37,9 +37,11 @@ namespace CasualtiesUnknown.SaveManager.Interop
         private FieldInfo _seedIsSeeded;
         private FieldInfo _seedCurrentSeed;
         private FieldInfo _seedInputString;
+        private FieldInfo _seedFormatVersion;
         private FieldInfo _autosaveEnabled;
         private FieldInfo _pendingLoadPosition;
         private FieldInfo _isAutosaveOperation;
+        private PropertyInfo _lastWrittenSavePath;
         private FieldInfo _currentSaveFile;
         private FieldInfo _layerBackgrounds;
 
@@ -75,6 +77,16 @@ namespace CasualtiesUnknown.SaveManager.Interop
             {
                 EnsureResolved();
                 return InteropReflection.ReadMember(_isAutosaveOperation, null) is bool flag && flag;
+            }
+        }
+
+        /// <summary>QoL 1.1.8 在 SaveSystem.SaveGame 后置补丁解析出的最新落盘路径（QoL_Unknown.SaveSystemPatcher.LastWrittenSavePath）。</summary>
+        internal string LastWrittenSavePath
+        {
+            get
+            {
+                EnsureResolved();
+                return InteropReflection.ReadMember(_lastWrittenSavePath, null) as string;
             }
         }
 
@@ -135,6 +147,11 @@ namespace CasualtiesUnknown.SaveManager.Interop
             }
 
             written &= InteropReflection.TryWriteMember(_seedIsSeeded, null, seeded);
+            // QoL 1.1.8 若曾读取旧格式存档会将 SeedFormatVersion 降为 1，重新写入有效种子时复位为 2 以保持隔离 RNG。
+            if (seeded && currentSeed != 0 && _seedFormatVersion != null)
+            {
+                InteropReflection.TryWriteMember(_seedFormatVersion, null, 2);
+            }
             return written;
         }
 
@@ -237,10 +254,12 @@ namespace CasualtiesUnknown.SaveManager.Interop
                 + " QoL_Unknown.SeedManager.IsSeeded=" + State(_seedIsSeeded)
                 + " QoL_Unknown.SeedManager.CurrentSeed=" + State(_seedCurrentSeed)
                 + " QoL_Unknown.SeedManager.InputString=" + State(_seedInputString)
+                + " QoL_Unknown.SeedManager.SeedFormatVersion=" + State(_seedFormatVersion)
                 + " QoL_Unknown.SaveManager.AutosaveEnabled=" + State(_autosaveEnabled)
                 + " QoL_Unknown.SaveManager.CurrentSaveFile=" + State(_currentSaveFile)
                 + " QoL_Unknown.SaveSystemPatcher.PendingLoadPosition=" + State(_pendingLoadPosition)
                 + " QoL_Unknown.SaveSystemPatcher.IsAutosaveOperation=" + State(_isAutosaveOperation)
+                + " QoL_Unknown.SaveSystemPatcher.LastWrittenSavePath=" + State(_lastWrittenSavePath)
                 + " QoL_Unknown.SaveSaveMenuPatcher.layerBackgrounds=" + State(_layerBackgrounds);
         }
 
@@ -309,9 +328,11 @@ namespace CasualtiesUnknown.SaveManager.Interop
             _seedIsSeeded = Require(_seedManagerType, "IsSeeded", missing);
             _seedCurrentSeed = Require(_seedManagerType, "CurrentSeed", missing);
             _seedInputString = Require(_seedManagerType, "InputString", missing);
+            _seedFormatVersion = _seedManagerType == null ? null : InteropReflection.FindField(_seedManagerType, "SeedFormatVersion");
             _autosaveEnabled = Require(_saveManagerType, "AutosaveEnabled", missing);
             _pendingLoadPosition = Require(_saveSystemPatcherType, "PendingLoadPosition", missing);
             _isAutosaveOperation = _saveSystemPatcherType == null ? null : InteropReflection.FindField(_saveSystemPatcherType, "IsAutosaveOperation");
+            _lastWrittenSavePath = _saveSystemPatcherType == null ? null : InteropReflection.FindProperty(_saveSystemPatcherType, "LastWrittenSavePath");
             _currentSaveFile = _saveManagerType == null ? null : InteropReflection.FindField(_saveManagerType, "CurrentSaveFile");
             _layerBackgrounds = _saveSaveMenuPatcherType == null ? null : InteropReflection.FindField(_saveSaveMenuPatcherType, "layerBackgrounds");
 

@@ -2,6 +2,14 @@
 
 > 中文更新日志：见 [changes.md](changes.md)
 
+## 1.4.0
+
+Full compatibility update for game version `1.1.0` native multi-save slots and `QoL Unknown 1.1.8`: updated the `Assembly-CSharp.dll` reference to `1.1.0` and switched single-player save capture to strict file-diff and mtime tracking for the random `<Guid>.sv` files written by `SaveSystem.SaveGame()`. In-game manual snapshots and timed auto-backups now use ephemeral `<Guid>.sv` snapshots that are deleted right after copying to the slot folder (including exception cleanup) so they never flood the vanilla Saved Runs list. "Save & Exit" and vanilla layer-end `WorldGeneration.SaveAndExit()` keep the `<Guid>.sv` and its `.sv.json` sidecar, while a soft guard around `QoL` slot saving and orphan sidecar cleanup prevent leftover `<Guid>.sv.json` files.
+
+Fixed broken single-player rollbacks and misaligned main-menu loads on `1.1.0`: in-game and death rollbacks now stage the target slot to `CuSaveManager/pending_load.sv` and set `SaveSystem.runToLoad` (consumed and deleted automatically by vanilla `TryLoadGame()` without polluting the root save folder). Updated `ContinueGameLoadPatch` and `LoadRunPrefixReplacer` to match `PreRunScript.LoadRun(string fileName, int charLoad)`, restoring world seed, modifiers, coordinates, and `charLoad` from the actual clicked save file. Loading a slot from the main menu now writes `save.sv` and its sidecar without prematurely arming world state until `LoadRun` runs, and both `StartRun` and `DisableQolIntervention()` now clear QoL's `PendingLoadPosition` to avoid cross-run teleport or seed bleed.
+
+Fixed `SaveSystem.HasSave()` greying out the main-menu continue button and overwriting `QoL 1.1.8`'s `ContinueVanilla` button: restoring a slot on the main menu now keeps the continue entry enabled, rebuilds `PreRunScript.saveContent` with `blankText` reset, and invokes `QoL`'s own `MainMenuSavePanel.RefreshContinueButton()`. Added `LastWrittenSavePath` and `SeedFormatVersion = 2` support in `QolProvider`, and aligned single-player active save lookup and `mp_save` fallback discovery with `<Guid>.sv`.
+
 ## 1.3.7
 
 Added singleplayer in-game pause menu quit button replacement (enabled by default): replaces the bottom-left vanilla Give Up button with a door-shaped "Save & Exit" button that saves progress and returns to the main menu on a single click. Tutorial scenes, debug scenes, and multiplayer sessions (both host and client) automatically keep the vanilla behavior without interfering with Together. Added the "Exit to main menu only without saving" sub-option under Settings → Pause Dial Button (disabled by default): when enabled, the door button turns warning red and requires two clicks to prevent accidental exits, cancelling automatically if you move the cursor away or press ESC to close the pause menu. Also added re-entrancy guards to the exit flow.

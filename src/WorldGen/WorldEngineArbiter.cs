@@ -155,10 +155,16 @@ namespace CasualtiesUnknown.SaveManager
 
             try
             {
-                SlotSidecar sidecar = SlotSidecar.LoadOrEmpty(SaveStore.GameSavePath);
+                SlotSidecar activeSc = SaveStore.GetActiveSessionSidecar();
+                if (activeSc != null && activeSc.QolSeed != 0 && activeSc.QolSeed == SeededWorldEngine.CurrentSeed)
+                {
+                    return "与当前会话 sidecar 记录的种子一致，来源于 sidecar";
+                }
+                string spPath = SaveStore.ResolveActiveSingleplayerSavePath();
+                SlotSidecar sidecar = SlotSidecar.LoadOrEmpty(spPath);
                 if (sidecar.QolSeed != 0 && sidecar.QolSeed == SeededWorldEngine.CurrentSeed)
                 {
-                    return "与当前 save.sv sidecar 记录的种子一致，来源于 sidecar";
+                    return "与当前存档 sidecar 记录的种子一致，来源于 sidecar";
                 }
             }
             catch { }

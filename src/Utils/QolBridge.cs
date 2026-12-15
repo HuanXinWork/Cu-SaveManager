@@ -15,6 +15,28 @@ namespace CasualtiesUnknown.SaveManager
         /// <summary>QoL 是否正在执行后台自动存档。</summary>
         internal static bool IsAutosaveInProgress() => Provider.IsAutosaveInProgress;
 
+        /// <summary>获取 QoL 1.1.8 最近一次 SaveGame 解析出的落盘路径；越界、缺失或不存在时返回 null。</summary>
+        internal static string GetLastWrittenSavePath()
+        {
+            try
+            {
+                string raw = Provider.LastWrittenSavePath;
+                if (string.IsNullOrWhiteSpace(raw)) return null;
+                string root = Application.persistentDataPath;
+                if (string.IsNullOrEmpty(root)) return null;
+                string fullRoot = Path.GetFullPath(root)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                string candidate = Path.GetFullPath(raw);
+                if (!candidate.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) return null;
+                return File.Exists(candidate) ? candidate : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         /// <summary>获取当前单机存档完整路径；QoL 文件名越界或为空时回退 VanillaSavePath。</summary>
         internal static string GetCurrentSaveFilePath()
         {
@@ -57,7 +79,7 @@ namespace CasualtiesUnknown.SaveManager
             }
         }
 
-        /// <summary>关闭 QoL 的固定种子与后台自动存档介入。</summary>
+        /// <summary>关闭 QoL 的固定种子、后台自动存档与待恢复坐标介入，防止切换到本模组引擎或新开局时残留传送。</summary>
         internal static void DisableQolIntervention()
         {
             try
@@ -65,6 +87,7 @@ namespace CasualtiesUnknown.SaveManager
                 ModLog.Flow("QoL", "01", "DisableQolIntervention present=" + Provider.IsPresent);
                 Provider.TryWriteSeed(false, 0, string.Empty);
                 Provider.TryWriteAutosaveEnabled(false);
+                Provider.ClearPendingLoadPosition();
             }
             catch (Exception ex)
             {
@@ -118,7 +141,7 @@ namespace CasualtiesUnknown.SaveManager
             {
                 string savePath = MultiplayerBridge.IsMultiplayerRunning()
                     ? MpSaveLocator.ResolveOwnSavePath()
-                    : GetCurrentSaveFilePath();
+                    : SaveStore.ResolveActiveSingleplayerSavePath();
                 if (string.IsNullOrEmpty(savePath)) return;
                 var sc = SlotSidecar.LoadOrEmpty(savePath);
                 if (sc != null && sc.QolSeed != 0)
@@ -173,7 +196,7 @@ namespace CasualtiesUnknown.SaveManager
 
             string savePath = MultiplayerBridge.IsMultiplayerRunning()
                 ? MpSaveLocator.ResolveOwnSavePath()
-                : GetCurrentSaveFilePath();
+                : SaveStore.ResolveActiveSingleplayerSavePath();
             if (!string.IsNullOrEmpty(savePath))
             {
                 SlotSidecar sidecar = SlotSidecar.LoadOrEmpty(savePath);

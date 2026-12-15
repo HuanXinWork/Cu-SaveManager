@@ -111,6 +111,7 @@ namespace CasualtiesUnknown.SaveManager
             if (__result == null)
             {
                 PendingLoadContext.ClearAll();
+                SaveStore.CleanupConsumedPendingLoadSidecar();
                 return;
             }
             __result = Wrap(__result);
@@ -129,11 +130,12 @@ namespace CasualtiesUnknown.SaveManager
             finally
             {
                 PendingLoadContext.ClearAll();
+                SaveStore.CleanupConsumedPendingLoadSidecar();
             }
         }
     }
 
-    /// <summary>新开局入口兜底清理读档遗留的一次性救生舱、词条与坐标还原标志。</summary>
+    /// <summary>新开局入口兜底清理读档遗留的一次性救生舱、词条、坐标与单机暂存标志。</summary>
     [HarmonyPatch(typeof(PreRunScript), "StartRun")]
     internal static class StartRunPendingFlagsCleanupPatch
     {
@@ -143,6 +145,9 @@ namespace CasualtiesUnknown.SaveManager
         private static void Prefix()
         {
             PendingLoadContext.ClearAll();
+            QolBridge.ClearPendingLoadPosition();
+            SaveSystem.runToLoad = "";
+            SaveStore.ClearSingleplayerSessionState();
         }
     }
 }

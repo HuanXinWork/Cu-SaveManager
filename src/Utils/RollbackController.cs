@@ -320,13 +320,14 @@ namespace CasualtiesUnknown.SaveManager
                 bool multiplayerSlot = _target.Sidecar.IsMultiplayer;
                 bool backupBefore = !_triggeredByDeath && _cfg.BackupBeforeOverwrite.Value;
                 Plugin.ClosePanelIfOpen();
-                _store.RestoreSlotToSave(_target.FullSlotPath, backupBefore);
-                ModLog.Flow("Rollback", "02", "RestoreSlotToSave 完成");
+                _store.RestoreSlotToSave(_target.FullSlotPath, backupBefore, stageOnlyForImmediateLoad: !multiplayerSlot, out string stagedSavePath);
+                ModLog.Flow("Rollback", "02", "RestoreSlotToSave 完成 staged=" + (stagedSavePath ?? "<mp>"));
                 if (!multiplayerSlot)
                 {
-                    PlayerCharacterBridge.ApplyForSceneReload();
+                    PlayerCharacterBridge.Apply(stagedSavePath, null);
+                    SaveSystem.runToLoad = stagedSavePath;
                     SaveSystem.loadedRun = true;
-                    ModLog.Flow("Rollback", "03", "loadedRun=true → StartLoadSampleScene()");
+                    ModLog.Flow("Rollback", "03", "runToLoad=" + stagedSavePath + " loadedRun=true → StartLoadSampleScene()");
                     StartLoadSampleScene();
                 }
                 else
